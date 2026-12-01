@@ -25,16 +25,21 @@ command_help() {
     exit 0
 }
 
+list_commands() {
+    local f name
+    for f in "$libexec"/[!_]*; do
+        name="${f##*/}"
+        echo "${name/-/ }"
+    done
+}
+
 usage() {
     echo "jjj: jj plus a few workflow commands."
     echo
     echo "Usage: jjj <command> [args]"
     echo
     echo "jjj's own commands:"
-    for f in "$libexec"/[!_]*; do
-        name="${f##*/}"
-        echo "  ${name/-/ }"
-    done
+    list_commands | sed 's/^/  /'
     echo
     echo "  jjj help <command>   help for one of the commands above"
     echo
@@ -43,7 +48,11 @@ usage() {
 }
 
 case "${1:-}" in
-    commands | -h | --help)
+    commands)
+        list_commands
+        exit 0
+        ;;
+    -h | --help)
         usage
         exit 0
         ;;

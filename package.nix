@@ -35,6 +35,7 @@ stdenvNoCC.mkDerivation {
     fileset = lib.fileset.unions [
       ./bin
       ./libexec
+      ./completions
     ];
   };
 
@@ -49,6 +50,7 @@ stdenvNoCC.mkDerivation {
     runHook preInstall
     install -Dm755 -t $out/bin bin/jjj
     install -Dm755 -t $out/libexec libexec/*
+    install -Dm644 -t $out/share/zsh/site-functions completions/_jjj
     for f in $out/bin/jjj $out/libexec/*; do
       sed -i '1a PATH="''${PATH:+$PATH:}${runtimePath}"' "$f"
     done
@@ -62,6 +64,7 @@ stdenvNoCC.mkDerivation {
       ${lib.getExe bash} -n "$f"
     done
     $out/bin/jjj help | grep -q "workspace add"
+    $out/bin/jjj commands | grep -qx "workspace add"
     { $out/bin/jjj clone 2>&1 || true; } | grep -q Usage
     $out/bin/jjj recover --help | grep -q "jjj recover"
     runHook postInstallCheck

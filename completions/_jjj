@@ -1,0 +1,21 @@
+#compdef jjj
+
+local -a own matches
+own=(${(f)"$(jjj commands 2>/dev/null)"})
+
+local -a typed=("${(@)words[2,CURRENT-1]}")
+[[ ${typed[1]:-} == help ]] && shift typed
+
+case $#typed in
+    0) matches=(${(u)own%% *}) ;;
+    1) matches=(${${(M)own:#$typed[1] *}#* }) ;;
+    2) [[ "$typed" == "track push" ]] &&
+        matches=(${(f)"$(jj bookmark list -T 'if(!remote, name ++ "\n")' 2>/dev/null)"}) ;;
+esac
+(( $#matches )) && _describe 'jjj command' matches
+
+# Everything jjj doesn't own is jj's. jj's _jj only registers its completer the
+# first time it runs, so run it once before dispatching.
+words[1]=jj
+[[ $_comps[jj] == _jj ]] && _jj
+_normal
