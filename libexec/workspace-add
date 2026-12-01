@@ -20,6 +20,8 @@ SESSIONIZER="tmux-sessionizer"
 # Flags (set in main via arg parsing)
 QUIET=false
 PRINT_PATH=false
+FULL=false
+SPARSE_DIR=""
 
 # Colors
 RED='\033[0;31m'
@@ -49,7 +51,7 @@ success() {
 # Display usage information
 usage() {
     cat << EOF
-Usage: jjj workspace add [-q|--quiet] [--print-path] <workspace-name>
+Usage: jjj workspace add [-q|--quiet] [--print-path] [--full | --sparse <dir>] <workspace-name>
 
 Creates a new jj workspace under a per-repo container.
 
@@ -60,6 +62,9 @@ Options:
   -q, --quiet       Suppress info/success chatter
   --print-path      Run non-interactively (no switch prompt/sessionizer) and
                     print the created workspace path as the final stdout line
+  --sparse <dir>    Check out only <dir> (relative to the repo root) plus the
+                    files at the repo root
+  --full            Check out the whole repo
   -h, --help        Show this help message
 
 Description:
@@ -70,6 +75,11 @@ Description:
       the per-repo container \$WORKAREA/<repo>--w/<name> (created if absent).
       Without \$WORKAREA, or when the repo is \$WORKAREA itself, the container
       is <repo>--w beside the repo.
+
+  In a monorepo (a repo with a .josh file at its root), running this from
+  inside a project folder checks out only that folder plus the files at the
+  repo root, as if --sparse <folder> were given. From the repo root, or in any
+  other repo, the new workspace gets the same files as the current one.
 
   After creation, you'll be prompted to optionally switch to the new
   workspace using the configured sessionizer.
@@ -109,6 +119,14 @@ main() {
             --print-path)
                 PRINT_PATH=true
                 shift
+                ;;
+            --full)
+                FULL=true
+                shift
+                ;;
+            --sparse)
+                SPARSE_DIR="${2:?--sparse needs a directory}"
+                shift 2
                 ;;
             -*)
                 error "Unknown option: $1"
@@ -152,6 +170,21 @@ main() {
 
     info "Repository root: $JJ_ROOT"
 
+    if [[ "$FULL" != true && -z "$SPARSE_DIR" && -f "$JJ_WORKSPACE_DIR/.josh" ]]; then
+        local rel
+        rel="$(pwd -P)"
+        rel="${rel#"$JJ_WORKSPACE_DIR"}"
+        rel="${rel#/}"
+        SPARSE_DIR="${rel%%/*}"
+    fi
+
+    local sparse_args=()
+    if [[ -n "$SPARSE_DIR" ]]; then
+        sparse_args=(--sparse-patterns=empty)
+    elif [[ "$FULL" == true ]]; then
+        sparse_args=(--sparse-patterns=full)
+    fi
+
     # Create the container if absent (jj workspace add won't make parent dirs).
     mkdir -p "$JJ_ROOT"
 
@@ -162,11 +195,20 @@ main() {
     # Execute jj workspace add from within a workspace
     # (jj commands must be run from within a workspace). Redirect jj's own
     # stdout to stderr so --print-path emits exactly the path on stdout.
-    if (cd "$JJ_WORKSPACE_DIR" && jj workspace add "$target_path" >&2); then
+    if (cd "$JJ_WORKSPACE_DIR" && jj workspace add "${sparse_args[@]}" "$target_path" >&2); then
         success "Workspace '$workspace_name' created successfully"
     else
         error "Failed to create workspace"
         exit 1
+    fi
+
+    if [[ -n "$SPARSE_DIR" ]]; then
+        local patterns=(--add "$SPARSE_DIR") root_file
+        while IFS= read -r root_file; do
+            patterns+=(--add "$root_file")
+        done < <(cd "$target_path" && jj file list 'root-glob:"*"')
+        (cd "$target_path" && jj sparse set "${patterns[@]}" >&2)
+        info "Checked out only: $SPARSE_DIR (plus repo-root files)"
     fi
 
     # Non-interactive mode: print the path and stop (no prompt, no sessionizer)
