@@ -195,7 +195,9 @@ main() {
     # Execute jj workspace add from within a workspace
     # (jj commands must be run from within a workspace). Redirect jj's own
     # stdout to stderr so --print-path emits exactly the path on stdout.
-    if (cd "$JJ_WORKSPACE_DIR" && jj workspace add "${sparse_args[@]}" "$target_path" >&2); then
+    # No Git worktree: it sets extensions.relativeWorktrees in the repo's Git
+    # config, which libgit2 tools (josh-filter) refuse to open.
+    if (cd "$JJ_WORKSPACE_DIR" && jj workspace add --no-colocate "${sparse_args[@]}" "$target_path" >&2); then
         success "Workspace '$workspace_name' created successfully"
     else
         error "Failed to create workspace"
