@@ -61,8 +61,9 @@ stdenvNoCC.mkDerivation {
     for f in $out/bin/jjj $out/libexec/*; do
       ${lib.getExe bash} -n "$f"
     done
-    $out/bin/jjj commands | grep -q workspace-add
+    $out/bin/jjj help | grep -q "workspace add"
     { $out/bin/jjj clone 2>&1 || true; } | grep -q Usage
+    $out/bin/jjj recover --help | grep -q "jjj recover"
     runHook postInstallCheck
   '';
 

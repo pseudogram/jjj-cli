@@ -3,22 +3,67 @@ set -euo pipefail
 
 libexec="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../libexec" && pwd)"
 
-if [[ ${1:-} == commands ]]; then
-    echo "jjj runs these itself (dashes may be typed as spaces); everything else goes to jj:"
-    for f in "$libexec"/[!_]*; do echo "  ${f##*/}"; done
+# Prints the libexec script for the command at the start of the arguments and
+# how many words it took ("workspace add" and "workspace-add" both match).
+find_command() {
+    if [[ $# -ge 2 && -x "$libexec/$1-$2" ]]; then
+        echo "$libexec/$1-$2 2"
+    elif [[ $# -ge 1 && $1 != _* && -x "$libexec/$1" ]]; then
+        echo "$libexec/$1 1"
+    else
+        return 1
+    fi
+}
+
+# Some commands don't parse --help and would act on it as an argument, so
+# those get their header comment shown instead of being run.
+command_help() {
+    if grep -q -- '--help' "$1"; then
+        exec "$1" --help
+    fi
+    sed -n '2,/^[^#]/{/^#/s/^# \{0,1\}//p;}' "$1"
     exit 0
-fi
+}
 
-if [[ $# -ge 2 && -x "$libexec/$1-$2" ]]; then
-    cmd="$libexec/$1-$2"
-    shift 2
-    exec "$cmd" "$@"
-fi
+usage() {
+    echo "jjj: jj plus a few workflow commands."
+    echo
+    echo "Usage: jjj <command> [args]"
+    echo
+    echo "jjj's own commands:"
+    for f in "$libexec"/[!_]*; do
+        name="${f##*/}"
+        echo "  ${name/-/ }"
+    done
+    echo
+    echo "  jjj help <command>   help for one of the commands above"
+    echo
+    echo "Anything else is passed to jj unchanged: 'jjj log' is 'jj log'."
+    echo "For jj's own help: jj help"
+}
 
-if [[ $# -ge 1 && $1 != _* && -x "$libexec/$1" ]]; then
-    cmd="$libexec/$1"
-    shift
-    exec "$cmd" "$@"
+case "${1:-}" in
+    commands | -h | --help)
+        usage
+        exit 0
+        ;;
+    help)
+        if [[ $# -eq 1 ]]; then
+            usage
+            exit 0
+        fi
+        if found=$(find_command "${@:2}"); then
+            command_help "${found% *}"
+        fi
+        ;;
+esac
+
+if found=$(find_command "$@"); then
+    shift "${found##* }"
+    if [[ ${1:-} == --help || ${1:-} == -h ]]; then
+        command_help "${found% *}"
+    fi
+    exec "${found% *}" "$@"
 fi
 
 exec jj "$@"

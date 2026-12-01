@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# jjj git-heal: Repoint a broken .jj git_target at the repo's .git directory
 set -eo pipefail
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; NC='\033[0m'

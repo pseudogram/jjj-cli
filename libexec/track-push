@@ -1,10 +1,6 @@
 #!/usr/bin/env bash
-#
-# Track and push jj bookmark(s) to origin
-#
-# Completion: zsh/.config/zsh_completions/_jjj track-push
-# The completion file is automatically loaded via fpath in .zshrc
-# Reload shell or run 'exec zsh' to enable tab completion for bookmark names
+# jjj track-push: Track and push jj bookmark(s) to origin
+# Usage: jjj track-push <bookmark-name> [<bookmark-name>...]
 
 if [ $# -eq 0 ]; then
     echo "Usage: jjj track-push <bookmark-name> [<bookmark-name>...]"
