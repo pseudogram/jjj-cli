@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# jjj recover: Quickly recover from corrupted jj working copy state
+
+set -e
+
+# Colors
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+NC='\033[0m' # No Color
+
+echo -e "${YELLOW}Checking jj repository state...${NC}"
+
+# Check if we're in a git repo
+if [[ ! -d .git ]]; then
+    echo -e "${RED}Error: Not in a git repository${NC}"
+    exit 1
+fi
+
+# Check if jj is initialized
+if [[ ! -d .jj ]]; then
+    echo -e "${RED}Error: No .jj directory found${NC}"
+    exit 1
+fi
+
+# Test if jj is working
+if jj status &>/dev/null; then
+    echo -e "${GREEN}jj is working fine - no recovery needed${NC}"
+    exit 0
+fi
+
+echo -e "${RED}jj appears broken. Proceeding with recovery...${NC}"
+
+# Backup broken .jj directory
+TIMESTAMP=$(date +%Y%m%d_%H%M%S)
+BACKUP_DIR=".jj.broken_${TIMESTAMP}"
+
+echo -e "${YELLOW}Backing up .jj to ${BACKUP_DIR}${NC}"
+mv .jj "$BACKUP_DIR"
+
+# Reinitialize jj
+echo -e "${YELLOW}Reinitializing jj...${NC}"
+jj git init --colocate
+
+# Track main bookmark
+echo -e "${YELLOW}Tracking main bookmark...${NC}"
+jj bookmark track main@origin 2>/dev/null || true
+
+# Show status
+echo -e "${GREEN}Recovery complete!${NC}"
+echo
+jj status
+
+echo
+echo -e "${GREEN}jj has been recovered successfully${NC}"
+echo -e "Broken state backed up to: ${YELLOW}${BACKUP_DIR}${NC}"

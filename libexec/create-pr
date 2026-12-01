@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# jjj create-pr: Create a GitHub PR with current jj bookmark
+
+set -eo pipefail
+
+# Colors
+RED='\033[0;31m'
+CYAN='\033[1;36m'
+BOLD='\033[1m'
+NC='\033[0m'
+
+# Helper functions
+error() { echo -e "${RED}Error:${NC} $1" >&2; }
+
+# Usage function
+usage() {
+    cat << EOF
+${CYAN}Usage:${NC} ${BOLD}jjj create-pr <title>${NC}  [body]
+Create a GitHub PR with --head set to the current jj bookmark.
+  <title>  required  PR title
+  [body]   optional  PR body, defaults to 'blank_pr'
+
+${CYAN}Example:${NC}
+  ${BOLD}jjj create-pr "An awesome change" "Adding structured logs and automatic rebuilds in dev"${NC}
+EOF
+    exit 0
+}
+
+# Handle help
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+    usage
+fi
+
+# Require title
+if [[ -z "${1:-}" ]]; then
+    error "missing required <title>."
+    echo -e "${CYAN}Usage:${NC} ${BOLD}jjj create-pr <title>${NC}  [body]"
+    echo
+    echo -e "${CYAN}Example:${NC}"
+    echo -e "  ${BOLD}jjj create-pr \"An awesome change\" \"Adding structured logs and automatic rebuilds in dev\"${NC}"
+    exit 2
+fi
+
+# Preflight checks
+if ! command -v jj >/dev/null 2>&1; then
+    error "jj is not installed or not on PATH."
+    exit 127
+fi
+if ! command -v gh >/dev/null 2>&1; then
+    error "GitHub CLI (gh) is not installed or not on PATH."
+    exit 127
+fi
+
+# Resolve current bookmark from @
+current_bookmark="$(jj log --limit 1 -r @ --no-pager --no-graph -T 'bookmarks' | head -n1)"
+
+if [[ -z "$current_bookmark" ]]; then
+    error "could not determine current jj bookmark from @."
+    echo -e "${RED}Tip: create or move to a bookmark that points at your current change.${NC}"
+    exit 3
+fi
+
+# Args
+title="$1"
+body="${2:-blank_pr}"
+
+# Ensure you push first
+jj git push --allow-new -b "$current_bookmark"
+
+# Create the PR
+gh pr create --head "$current_bookmark" --title "$title" --body "$body"

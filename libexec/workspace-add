@@ -1,0 +1,210 @@
+#!/usr/bin/env bash
+
+# jjj workspace add
+# Creates a jj workspace next to your current one.
+# In a nested project (a "default" workspace inside a project dir) it lands as a
+# sibling of default; in a standalone repo elsewhere (e.g. ~/dotfiles) it lands
+# in a per-repo container $WORKAREA/<repo>--w/<name>. Root resolution is
+# delegated to the _workspace-root resolver (see that script for the full
+# rules).
+# Usage: jjj workspace add <workspace-name>
+
+set -eo pipefail
+
+# Resolver lives alongside this script
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# Sessionizer to use when switching to new workspace
+SESSIONIZER="tmux-sessionizer"
+
+# Flags (set in main via arg parsing)
+QUIET=false
+PRINT_PATH=false
+
+# Colors
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+NC='\033[0m'
+
+# Helper functions
+error() {
+    echo -e "${RED}[ERROR]${NC} $1" >&2
+}
+
+warn() {
+    echo -e "${YELLOW}[WARN]${NC} $1"
+}
+
+info() {
+    [[ "$QUIET" == true ]] && return 0
+    echo -e "${YELLOW}[INFO]${NC} $1"
+}
+
+success() {
+    [[ "$QUIET" == true ]] && return 0
+    echo -e "${GREEN}✓${NC} $1"
+}
+
+# Display usage information
+usage() {
+    cat << EOF
+Usage: jjj workspace add [-q|--quiet] [--print-path] <workspace-name>
+
+Creates a new jj workspace under a per-repo container.
+
+Arguments:
+  workspace-name    Name of the new workspace to create
+
+Options:
+  -q, --quiet       Suppress info/success chatter
+  --print-path      Run non-interactively (no switch prompt/sessionizer) and
+                    print the created workspace path as the final stdout line
+  -h, --help        Show this help message
+
+Description:
+  Root resolution is delegated to the _workspace-root resolver:
+    - In a nested project (a "default" workspace, or a secondary workspace,
+      inside a project dir) the workspace lands as a sibling.
+    - In a standalone repo elsewhere (parent isn't a project dir) it lands in
+      the per-repo container \$WORKAREA/<repo>--w/<name> (created if absent).
+      Without \$WORKAREA, or when the repo is \$WORKAREA itself, the container
+      is <repo>--w beside the repo.
+
+  After creation, you'll be prompted to optionally switch to the new
+  workspace using the configured sessionizer.
+
+Examples:
+  # Nested project: ~/work/project/default/  (primary workspace)
+  jjj workspace add feature-branch
+  # Creates: ~/work/project/feature-branch/  (sibling of default)
+
+  # Standalone repo: ~/dotfiles/  (with WORKAREA=~/work)
+  jjj workspace add bugfix
+  # Creates: ~/work/dotfiles--w/bugfix/
+
+Notes:
+  - Works from any subfolder of a workspace
+  - Duplicate workspace names are handled by jj itself
+
+EOF
+}
+
+# Main script logic
+main() {
+    # Parse arguments: flags in any position plus exactly one positional name
+    local workspace_name=""
+    local positional_count=0
+
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            -h|--help)
+                usage
+                exit 0
+                ;;
+            -q|--quiet)
+                QUIET=true
+                shift
+                ;;
+            --print-path)
+                PRINT_PATH=true
+                shift
+                ;;
+            -*)
+                error "Unknown option: $1"
+                echo
+                usage
+                exit 1
+                ;;
+            *)
+                workspace_name="$1"
+                positional_count=$((positional_count + 1))
+                shift
+                ;;
+        esac
+    done
+
+    if [[ $positional_count -eq 0 ]]; then
+        error "Missing required argument: workspace-name"
+        echo
+        usage
+        exit 1
+    elif [[ $positional_count -gt 1 ]]; then
+        error "Too many arguments"
+        echo
+        usage
+        exit 1
+    fi
+
+    # Resolve the container root and an existing workspace to run jj from.
+    # The resolver is a pure query; it prints JJ_ROOT then JJ_WORKSPACE_DIR, or
+    # errors to stderr and exits non-zero (leaving both empty here).
+    info "Resolving workspace root..."
+    local root_lines=()
+    mapfile -t root_lines < <("$SCRIPT_DIR/_workspace-root")
+    JJ_ROOT="${root_lines[0]:-}"
+    JJ_WORKSPACE_DIR="${root_lines[1]:-}"
+
+    if [[ -z "$JJ_ROOT" ]] || [[ -z "$JJ_WORKSPACE_DIR" ]]; then
+        error "Failed to determine repository root"
+        exit 1
+    fi
+
+    info "Repository root: $JJ_ROOT"
+
+    # Create the container if absent (jj workspace add won't make parent dirs).
+    mkdir -p "$JJ_ROOT"
+
+    # Construct target path
+    local target_path="$JJ_ROOT/$workspace_name"
+    info "Creating workspace at: $target_path"
+
+    # Execute jj workspace add from within a workspace
+    # (jj commands must be run from within a workspace). Redirect jj's own
+    # stdout to stderr so --print-path emits exactly the path on stdout.
+    if (cd "$JJ_WORKSPACE_DIR" && jj workspace add "$target_path" >&2); then
+        success "Workspace '$workspace_name' created successfully"
+    else
+        error "Failed to create workspace"
+        exit 1
+    fi
+
+    # Non-interactive mode: print the path and stop (no prompt, no sessionizer)
+    if [[ "$PRINT_PATH" == true ]]; then
+        echo "$target_path"
+        return 0
+    fi
+
+    echo
+
+    # Ask if user wants to switch to the new workspace
+    echo -n "Switch to new workspace? (y/n): "
+    read -r response
+
+    if [[ "$response" =~ ^[Yy]$ ]]; then
+        info "Switching to new workspace..."
+        # Check if sessionizer is available
+        if command -v "$SESSIONIZER" &>/dev/null; then
+            # Use the same handshake as tmux-dim-popup: let the sessionizer
+            # create the session and write its name to a file, then switch from
+            # here (a real client context). Calling it bare makes the sessionizer
+            # switch itself, which fails with "not a terminal" when $(tty) does
+            # not match a client (the common case when invoked from a script).
+            local session_file
+            session_file=$(mktemp "${TMPDIR:-/tmp}/tmux-popup-session.XXXXXX")
+            TMUX_POPUP_SESSION_FILE="$session_file" "$SESSIONIZER" "$target_path"
+            if [[ -s "$session_file" ]]; then
+                tmux switch-client -t "$(cat "$session_file")" 2>/dev/null || true
+            fi
+            rm -f "$session_file"
+        else
+            warn "$SESSIONIZER not found in PATH"
+            info "You can manually switch to: $target_path"
+        fi
+    else
+        info "Workspace created at: $target_path"
+    fi
+}
+
+# Run main function
+main "$@"

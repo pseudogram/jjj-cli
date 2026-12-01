@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# jjj init: Initialize jj in a git repository with default setup
+
+set -eo pipefail
+
+# Colors
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+NC='\033[0m'
+
+# Helper functions
+error() { echo -e "${RED}[ERROR]${NC} $1" >&2; }
+warn() { echo -e "${YELLOW}[WARN]${NC} $1"; }
+success() { echo -e "${GREEN}✓${NC} $1"; }
+
+# Usage function
+usage() {
+    cat << 'EOF'
+Usage: jjj init [OPTIONS]
+
+Initialize jj in a git repository with colocated setup.
+Automatically tracks main@origin and displays all bookmarks.
+
+Options:
+    -h, --help    Show this help
+
+Examples:
+    jjj init       # Initialize jj in current git repo
+EOF
+    exit 0
+}
+
+# Handle help
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+    usage
+fi
+
+# Validate we're in a git repo
+if [[ ! -d .git ]]; then
+    error "Not in a git repository"
+    exit 1
+fi
+
+# Check jj command exists
+if ! command -v jj >/dev/null 2>&1; then
+    error "jj is not installed or not on PATH"
+    exit 127
+fi
+
+# Initialize jj colocated with git
+jj git init --colocate --quiet
+
+# Track main@origin
+jj bookmark track main@origin --quiet 2>/dev/null || warn "Could not track main@origin (may not exist yet)"
+
+# Fetch from git
+jj git fetch --quiet 2>/dev/null || warn "Could not fetch from remote"
+
+# Display all bookmarks
+jj --color=always bookmark list --all --no-pager | less -R
+
+success "jj initialized successfully"

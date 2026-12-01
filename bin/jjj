@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+libexec="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../libexec" && pwd)"
+
+if [[ ${1:-} == commands ]]; then
+    echo "jjj runs these itself (dashes may be typed as spaces); everything else goes to jj:"
+    for f in "$libexec"/[!_]*; do echo "  ${f##*/}"; done
+    exit 0
+fi
+
+if [[ $# -ge 2 && -x "$libexec/$1-$2" ]]; then
+    cmd="$libexec/$1-$2"
+    shift 2
+    exec "$cmd" "$@"
+fi
+
+if [[ $# -ge 1 && $1 != _* && -x "$libexec/$1" ]]; then
+    cmd="$libexec/$1"
+    shift
+    exec "$cmd" "$@"
+fi
+
+exec jj "$@"

@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# jjj worktree add: Add a git worktree with jj colocated initialization
+
+set -eo pipefail
+
+# Colors
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+NC='\033[0m'
+
+# Helper functions
+error() { echo -e "${RED}[ERROR]${NC} $1" >&2; }
+warn() { echo -e "${YELLOW}[WARN]${NC} $1"; }
+success() { echo -e "${GREEN}✓${NC} $1"; }
+
+# Usage function
+usage() {
+    cat << 'EOF'
+Usage: jjj worktree add <worktree-name>
+
+Add a git worktree with jj colocated initialization.
+Works with both wclone pattern (.bare) and regular git worktrees.
+
+Arguments:
+    worktree-name    Name of the worktree to create
+
+Options:
+    -h, --help       Show this help
+
+Examples:
+    jjj worktree add feature-branch
+    jjj worktree add hotfix
+EOF
+    exit 1
+}
+
+# Handle help
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+    usage
+fi
+
+# Validate argument
+if [[ -z "${1:-}" ]]; then
+    error "Usage: jjj worktree add <worktree-name>"
+    usage
+fi
+
+worktree_name="$1"
+
+# Find the base directory for worktrees
+base_dir=""
+current_dir=$(pwd)
+
+# Strategy 1: Check if we're in a directory with .bare in parent (wclone pattern)
+if [[ -d "../.bare" ]]; then
+    base_dir=".."
+else
+    # Strategy 2: Use git to find the worktree structure
+    git_common_dir=$(git rev-parse --git-common-dir 2>/dev/null)
+    if [[ -z "$git_common_dir" ]]; then
+        error "Not in a git repository"
+        exit 1
+    fi
+
+    # For worktrees, git-common-dir points to .git/worktrees/<name>
+    # We need to go up to find the base
+    if [[ "$git_common_dir" == *"/.git/worktrees/"* ]]; then
+        # Extract base from worktree structure
+        base_dir=$(echo "$git_common_dir" | sed 's|/\.git/worktrees/.*||')
+    elif [[ "$git_common_dir" == *"/.bare/worktrees/"* ]]; then
+        # Handle .bare pattern
+        base_dir=$(echo "$git_common_dir" | sed 's|/\.bare/worktrees/.*||')
+    else
+        # Regular repo, use parent of .git
+        base_dir=$(dirname "$git_common_dir")
+    fi
+fi
+
+# Ensure we have an absolute path for base_dir
+base_dir=$(cd "$base_dir" && pwd)
+
+# Construct worktree path
+worktree_path="$base_dir/$worktree_name"
+
+# Check if path already exists
+if [[ -e "$worktree_path" ]]; then
+    error "Path already exists: $worktree_path"
+    exit 1
+fi
+
+# Add the worktree
+echo "Adding worktree '$worktree_name' in $base_dir/"
+if ! git worktree add "$worktree_path"; then
+    error "Failed to add worktree"
+    exit 1
+fi
+
+# Initialize jj in the new worktree
+echo "Initializing jj colocated repo..."
+(
+    cd "$worktree_path" || exit 1
+    jj git init --colocate --quiet
+)
+
+success "Worktree '$worktree_name' created with jj colocated repo at $worktree_path"

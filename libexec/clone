@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+
+# jjj clone: Clone a repository using jj into ./repo-name/default
+# Usage: jjj clone <repo-url>
+
+set -e
+
+if [ $# -ne 1 ]; then
+    echo "Usage: jjj clone <repo-url>"
+    echo "Example: jjj clone https://github.com/user/repo"
+    echo ""
+    echo "This will clone the repository into ./repo/default"
+    exit 1
+fi
+
+REPO_URL="$1"
+
+# Extract repo name from URL
+# Remove query parameters (everything after ?)
+CLEAN_URL="${REPO_URL%%\?*}"
+# Get the last part of the path
+REPO_NAME=$(basename "$CLEAN_URL")
+# Remove .git suffix if present
+REPO_NAME="${REPO_NAME%.git}"
+
+# Set destination path
+DEST_PATH="./${REPO_NAME}/default"
+
+# Create parent directory
+echo "Creating directory: ./${REPO_NAME}"
+mkdir -p "./${REPO_NAME}"
+
+# Clone the repository
+echo "Cloning $REPO_URL into $DEST_PATH"
+jj git clone --colocate "$REPO_URL" "$DEST_PATH"
+
+echo "Clone complete! Repository is at: $DEST_PATH"

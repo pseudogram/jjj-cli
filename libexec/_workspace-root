@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+
+# _workspace-root
+# Pure query (no side effects): resolves where a new/target workspace should be
+# rooted and which existing workspace to run `jj` from. Prints two lines to
+# stdout on success:
+#   line 1 = JJ_ROOT           - where a new/target workspace should be rooted
+#   line 2 = JJ_WORKSPACE_DIR   - an existing workspace to run `jj` from
+# Diagnostics and errors go to stderr. Never creates directories.
+#
+# A "workspace parent" is a dir that isn't itself a repo but holds a primary
+# workspace named "default" (no .git, no .jj, has default/.jj). Workspaces are
+# siblings of "default" inside it. This is the structural signal used below.
+#
+# Resolution (primary discriminator is jj's own signal: .jj/repo is a directory
+# in a primary workspace, a file in a secondary workspace):
+#   - Secondary workspace (.jj/repo is a file): JJ_ROOT = parent, dir = "$PWD".
+#   - Primary workspace (.jj/repo is a dir):
+#       - Nested project (parent is a workspace parent, e.g. a "default" inside
+#         a project dir): JJ_ROOT = parent, dir = "$PWD".
+#       - Standalone repo elsewhere (e.g. ~/dotfiles): container placement, so
+#         JJ_ROOT = "$WORKAREA/$(basename "$PWD")--w". If $WORKAREA is unset, or
+#         that container would sit inside the repo itself (the repo IS
+#         $WORKAREA, e.g. a monorepo at ~/Developer), JJ_ROOT = "$PWD--w",
+#         beside the repo, so the primary workspace never snapshots it.
+#
+# "$PWD" above means the workspace root: the resolver first moves there, so it
+# gives the same answer from any subfolder of a workspace.
+#   - Project parent (no .jj, PWD is itself a workspace parent):
+#       JJ_ROOT = "$PWD", JJ_WORKSPACE_DIR = "$PWD/default".
+
+set -eo pipefail
+
+error() {
+    echo "[ERROR] $1" >&2
+}
+
+# Is $1 a workspace parent? (not a repo itself, but contains default/.jj)
+is_workspace_parent() {
+    [[ ! -d "$1/.git" ]] && [[ ! -d "$1/.jj" ]] && [[ -d "$1/default/.jj" ]]
+}
+
+if ws_root=$(jj --ignore-working-copy workspace root 2>/dev/null); then
+    cd "$ws_root"
+fi
+
+if [[ -d .jj ]]; then
+    if [[ -f .jj/repo ]]; then
+        # Secondary workspace: root is the parent directory
+        JJ_ROOT=$(dirname "$PWD")
+        JJ_WORKSPACE_DIR="$PWD"
+    elif [[ -d .jj/repo ]]; then
+        JJ_WORKSPACE_DIR="$PWD"
+        if is_workspace_parent "$(dirname "$PWD")"; then
+            # Nested project: siblings live next to this "default" workspace
+            JJ_ROOT=$(dirname "$PWD")
+        else
+            # Standalone repo elsewhere: use the per-repo container in $WORKAREA
+            JJ_ROOT="${WORKAREA:-}/$(basename "$PWD")--w"
+            if [[ -z "${WORKAREA:-}" || "$JJ_ROOT/" == "$PWD/"* ]]; then
+                JJ_ROOT="$PWD--w"
+            fi
+        fi
+    else
+        error "Cannot determine workspace type (.jj/repo not found)"
+        exit 1
+    fi
+elif is_workspace_parent "$PWD"; then
+    # Project parent: run jj from its "default" primary, add siblings here
+    JJ_ROOT="$PWD"
+    JJ_WORKSPACE_DIR="$PWD/default"
+else
+    error "Not in a jj workspace or repository root"
+    exit 1
+fi
+
+printf '%s\n%s\n' "$JJ_ROOT" "$JJ_WORKSPACE_DIR"

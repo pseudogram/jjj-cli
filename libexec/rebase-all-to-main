@@ -1,0 +1,180 @@
+#!/usr/bin/env bash
+#
+# Rebase all children of a tag onto main@origin and push affected bookmarks
+#
+# This script:
+# 1. Fetches latest from origin
+# 2. Rebases all mutable children of a base tag onto a destination (default: main@origin)
+# 3. Finds and pushes all bookmarks between destination and tip (default: devx)
+#
+# With automatic rollback on failure or interruption
+
+set -eo pipefail
+
+# Default values
+destination="main@origin"
+tip="devx"
+base_tag=""
+error_handled=false
+
+# Colors for output
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+NC='\033[0m' # No Color
+
+# Function to print colored messages
+error() {
+    echo -e "${RED}[ERROR]${NC} $1" >&2
+}
+
+# Function to show usage
+usage() {
+    cat << EOF
+Usage: $0 [OPTIONS] BASE_TAG
+
+Rebase all children of a base tag onto a destination and push affected bookmarks.
+
+Required argument:
+    BASE_TAG                  Base tag/branch/bookmark to rebase children from
+
+Optional arguments:
+    -t, --tip TIP             Top bookmark for finding bookmarks to push (default: devx)
+    -d, --destination DEST    Destination for rebasing (default: main@origin)
+    -h, --help                Show this help message
+
+Example:
+    $0 v1.2.3
+    $0 -t my-feature v1.2.3
+    $0 -d develop@origin -t my-feature v1.2.3
+EOF
+    exit 1
+}
+
+# Error handler for rollback
+cleanup_on_error() {
+    local exit_code=$?
+    # Only rollback if there's an error AND we haven't already handled it
+    if [ $exit_code -ne 0 ] && [ "$error_handled" = false ]; then
+        echo "" # New line for cleaner output if interrupted
+        error "Operation interrupted or failed. Rolling back to operation $original_op_id..."
+        if jj op restore "$original_op_id" 2>/dev/null; then
+            echo -e "${GREEN}✓${NC} Successfully rolled back changes"
+        else
+            error "Failed to rollback. You may need to manually run: jj op restore $original_op_id"
+        fi
+    fi
+    exit $exit_code
+}
+
+# Signal handler for Ctrl+C and termination - always rollback
+cleanup_on_signal() {
+    echo "" # New line for cleaner output
+    error "Interrupted by user. Rolling back to operation $original_op_id..."
+    if jj op restore "$original_op_id" 2>/dev/null; then
+        echo -e "${GREEN}✓${NC} Successfully rolled back changes"
+    else
+        error "Failed to rollback. You may need to manually run: jj op restore $original_op_id"
+    fi
+    exit 130  # Standard exit code for SIGINT
+}
+
+# Parse command-line arguments
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        -t|--tip)
+            tip="$2"
+            shift 2
+            ;;
+        -d|--destination)
+            destination="$2"
+            shift 2
+            ;;
+        -h|--help)
+            usage
+            ;;
+        -*)
+            error "Unknown option: $1"
+            usage
+            ;;
+        *)
+            # First non-flag argument is the base tag
+            if [ -z "$base_tag" ]; then
+                base_tag="$1"
+                shift
+            else
+                error "Unexpected argument: $1"
+                usage
+            fi
+            ;;
+    esac
+done
+
+# Validate mandatory argument
+if [ -z "$base_tag" ]; then
+    error "BASE_TAG is required"
+    usage
+fi
+
+# Capture current operation ID for potential rollback
+original_op_id=$(jj op log --limit 1 -T 'id' --no-graph 2>/dev/null | tr -d '[:space:]')
+
+if [ -z "$original_op_id" ]; then
+    error "Failed to capture operation ID"
+    exit 1
+fi
+
+# Set up error trap (catches errors, Ctrl+C, and termination signals)
+trap cleanup_on_error EXIT ERR
+trap cleanup_on_signal INT TERM
+
+# Display configuration
+echo "Configuration:"
+echo "  Base tag:    $base_tag"
+echo "  Destination: $destination"
+echo "  Tip:         $tip"
+echo ""
+
+# Step 1: Fetch from origin
+echo "Fetching from origin..."
+if ! jj git fetch --remote origin; then
+    error "Failed to fetch from origin"
+    exit 1
+fi
+
+# Step 2: Rebase children of base tag onto destination
+echo "Rebasing children of '$base_tag' onto '$destination'..."
+if ! jj rebase -s "children($base_tag) & mutable()" -d "$destination"; then
+    error "Failed to rebase children"
+    exit 1
+fi
+
+# Step 3: Find and push all bookmarks between destination and tip
+echo "Finding and pushing bookmarks between '$destination' and '$tip'..."
+bookmarks=$(jj log -r "$destination+..$tip- & bookmarks()" --no-graph -T 'bookmarks ++ "\n"' 2>/dev/null | tr -d "*@" | grep -v '^$' || true)
+
+if [ -z "$bookmarks" ]; then
+    echo -e "${YELLOW}⚠${NC} No bookmarks found in range $destination+..$tip-"
+else
+    echo "Found bookmarks:"
+    echo "$bookmarks" | sed 's/^/  - /'
+    echo ""
+
+    # Push each bookmark using jjj track-push
+    echo "$bookmarks" | xargs -n1 "$(dirname "${BASH_SOURCE[0]}")/track-push"
+
+    if [ $? -ne 0 ]; then
+        error "Failed to push bookmarks"
+        exit 1
+    fi
+fi
+
+# Success! Disable error trap
+trap - EXIT ERR INT TERM
+
+echo ""
+echo -e "${GREEN}✓${NC} Successfully completed rebase and push!"
+echo "All children of '$base_tag' have been rebased onto '$destination'"
+echo "All bookmarks between '$destination' and '$tip' have been pushed"
+
+exit 0

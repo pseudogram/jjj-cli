@@ -1,0 +1,217 @@
+#!/usr/bin/env bash
+
+# jjj workspace remove
+# Removes jj workspaces. Root resolution is delegated to the _workspace-root
+# resolver (see that script for the full rules) so remove finds workspaces where
+# add now puts them: in a nested project, as siblings of "default"; in a
+# standalone repo elsewhere, in the per-repo container $WORKAREA/<repo>--w/.
+
+set -eo pipefail
+
+# Resolver lives alongside this script
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# Flags (set during arg parsing)
+QUIET=false
+
+# Colors for output
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+NC='\033[0m' # No Color
+
+# Function to print colored messages
+error() {
+    echo -e "${RED}[ERROR]${NC} $1" >&2
+}
+
+warn() {
+    echo -e "${YELLOW}[WARN]${NC} $1"
+}
+
+# Informational chatter, suppressed under --quiet
+info() {
+    [[ "$QUIET" == true ]] && return 0
+    echo -e "$1"
+}
+
+success() {
+    [[ "$QUIET" == true ]] && return 0
+    echo -e "${GREEN}✓${NC} $1"
+}
+
+# Function to show usage
+usage() {
+    cat << EOF
+Usage: $0 [OPTIONS] WORKSPACE_NAME [WORKSPACE_NAME...]
+
+Remove one or more jj workspaces by forgetting them and deleting their directories.
+
+Arguments:
+    WORKSPACE_NAME    Name(s) of the workspace(s) to remove
+
+Options:
+    -q, --quiet       Suppress info/success chatter
+    -f, --force       Skip confirmation prompt
+    -h, --help        Show this help message
+
+Notes:
+    - Cannot remove the primary workspace (contains repository backend)
+    - Root resolution is delegated to the _workspace-root resolver: in a
+      nested project, workspaces are siblings of "default"; in a standalone
+      repo elsewhere, they live in the per-repo container (\$WORKAREA/<repo>--w/).
+      This mirrors jjj workspace add, so a workspace created by add can be removed
+      by name from the same repo, from any subfolder of it
+    - Will prompt for confirmation before deleting (unless -f/--force is used)
+    - When removing multiple workspaces, confirmation applies to all
+
+Examples:
+    # Remove a single workspace
+    $0 my-feature-workspace
+
+    # Remove multiple workspaces
+    $0 workspace-1 workspace-2 workspace-3
+
+    # Remove multiple with force flag
+    $0 -f old-feature bugfix temp-workspace
+EOF
+    exit 1
+}
+
+# Parse arguments
+force=false
+workspace_names=()
+
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        -h|--help)
+            usage
+            ;;
+        -q|--quiet)
+            QUIET=true
+            shift
+            ;;
+        -f|--force)
+            force=true
+            shift
+            ;;
+        -*)
+            error "Unknown option: $1"
+            usage
+            ;;
+        *)
+            workspace_names+=("$1")
+            shift
+            ;;
+    esac
+done
+
+# Validate at least one workspace name was provided
+if [[ ${#workspace_names[@]} -eq 0 ]]; then
+    error "At least one workspace name is required"
+    usage
+fi
+
+# Resolve the container root and an existing workspace to run jj from.
+# The resolver is a pure query; it prints JJ_ROOT then JJ_WORKSPACE_DIR, or
+# errors to stderr and exits non-zero (leaving both empty here). Workspaces to
+# remove live under JJ_ROOT, symmetric with jjj workspace add.
+root_lines=()
+mapfile -t root_lines < <("$SCRIPT_DIR/_workspace-root")
+parent="${root_lines[0]:-}"
+jj_workspace_dir="${root_lines[1]:-}"
+
+if [[ -z "$parent" ]] || [[ -z "$jj_workspace_dir" ]]; then
+    error "Failed to determine repository root"
+    exit 1
+fi
+
+# Validate all workspaces first
+valid_workspaces=()
+for workspace_name in "${workspace_names[@]}"; do
+    target_path="$parent/$workspace_name"
+
+    # Check if workspace directory exists
+    if [ ! -d "$target_path" ]; then
+        error "Workspace directory does not exist: $target_path"
+        error "Skipping '$workspace_name'"
+        continue
+    fi
+
+    # Prevent deletion of workspace containing repository backend
+    # In jj: primary workspace has .jj/repo as a directory
+    #       secondary workspaces have .jj/repo as a file (path to primary)
+    if [ -d "$target_path/.jj/repo" ] && [ ! -L "$target_path/.jj/repo" ]; then
+        error "Cannot delete workspace '$workspace_name' - it contains the repository backend"
+        error "This is the primary workspace that stores all repository data"
+        error "Skipping '$workspace_name'"
+        continue
+    fi
+
+    valid_workspaces+=("$workspace_name")
+done
+
+# Exit if no valid workspaces to remove
+if [[ ${#valid_workspaces[@]} -eq 0 ]]; then
+    error "No valid workspaces to remove"
+    exit 1
+fi
+
+# Show what will be removed
+info "Will remove ${#valid_workspaces[@]} workspace(s):"
+for workspace_name in "${valid_workspaces[@]}"; do
+    info "  - $workspace_name ($parent/$workspace_name)"
+done
+info ""
+
+# Ask for confirmation unless --force is used
+if [[ "$force" == false ]]; then
+    echo -n "Continue? (y/n): "
+    read -r response
+
+    if [[ ! "$response" =~ ^[Yy]$ ]]; then
+        echo "Aborted"
+        exit 0
+    fi
+    echo ""
+fi
+
+# Remove each workspace
+removed_count=0
+failed_count=0
+
+for workspace_name in "${valid_workspaces[@]}"; do
+    target_path="$parent/$workspace_name"
+
+    info "Removing workspace '$workspace_name'..."
+
+    # Forget the workspace in jj (redirect jj's own stdout to stderr for clean stdout)
+    if ! (cd "$jj_workspace_dir" && jj workspace forget "$workspace_name" >&2); then
+        error "Failed to forget workspace '$workspace_name' in jj"
+        failed_count=$((failed_count + 1))
+        continue
+    fi
+
+    # Remove the directory
+    if ! rm -rf "$target_path"; then
+        error "Failed to remove directory: $target_path"
+        failed_count=$((failed_count + 1))
+        continue
+    fi
+
+    success "Removed workspace '$workspace_name'"
+    removed_count=$((removed_count + 1))
+done
+
+# Summary
+info ""
+if [[ $removed_count -gt 0 ]]; then
+    success "Successfully removed $removed_count workspace(s)"
+fi
+
+if [[ $failed_count -gt 0 ]]; then
+    error "$failed_count workspace(s) failed to remove"
+    exit 1
+fi
+
+exit 0

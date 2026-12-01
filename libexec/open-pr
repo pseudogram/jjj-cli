@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# jjj open-pr: Open the PR for the current jj bookmark in browser
+
+set -eo pipefail
+
+# Colors
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+NC='\033[0m'
+
+# Helper functions
+error() { echo -e "${RED}[ERROR]${NC} $1" >&2; }
+warn() { echo -e "${YELLOW}[WARN]${NC} $1"; }
+success() { echo -e "${GREEN}✓${NC} $1"; }
+
+# Usage function
+usage() {
+    cat << 'EOF'
+Usage: jjj open-pr [OPTIONS]
+
+Open the GitHub PR for the current jj bookmark in browser.
+A substitute for `gh pr view --web`.
+
+Options:
+    -h, --help    Show this help
+
+Examples:
+    jjj open-pr    # Open PR in browser
+EOF
+    exit 0
+}
+
+# Handle help
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+    usage
+fi
+
+# Check jj command exists
+if ! command -v jj >/dev/null 2>&1; then
+    error "jj is not installed or not on PATH"
+    exit 127
+fi
+
+# Check gh command exists
+if ! command -v gh >/dev/null 2>&1; then
+    error "GitHub CLI (gh) is not installed or not on PATH"
+    exit 127
+fi
+
+# Get current branch from jj
+branch="$(jj log -r 'ancestors(@):: & visible_heads()' -n1 --no-graph -T 'bookmarks')"
+
+if [[ -z "$branch" ]]; then
+    error "Could not determine current bookmark"
+    exit 1
+fi
+
+# Get PR number from gh
+pr_number="$(GH_PAGER=cat gh pr list --head "$branch" --json number --template '{{range .}}{{.number}}{{"\n"}}{{end}}')"
+
+if [[ -z "$pr_number" ]]; then
+    error "No PR found for bookmark '$branch'"
+    exit 1
+fi
+
+# Open PR in browser
+gh pr view --web "$pr_number"
+
+success "Opened PR #$pr_number in browser"

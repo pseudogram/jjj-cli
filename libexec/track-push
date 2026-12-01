@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+#
+# Track and push jj bookmark(s) to origin
+#
+# Completion: zsh/.config/zsh_completions/_jjj track-push
+# The completion file is automatically loaded via fpath in .zshrc
+# Reload shell or run 'exec zsh' to enable tab completion for bookmark names
+
+if [ $# -eq 0 ]; then
+    echo "Usage: jjj track-push <bookmark-name> [<bookmark-name>...]"
+    exit 1
+fi
+
+# Track and push each bookmark
+for bookmark in "$@"; do
+    echo "Processing bookmark: $bookmark"
+    if jj bookmark track "$bookmark@origin" && jj git push -b "$bookmark"; then
+        echo "✓ Successfully tracked and pushed: $bookmark"
+    else
+        echo "✗ Failed to process: $bookmark"
+        exit 1
+    fi
+    echo ""
+done
