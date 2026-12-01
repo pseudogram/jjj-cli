@@ -6,11 +6,19 @@ own=(${(f)"$(jjj commands 2>/dev/null)"})
 local -a typed=("${(@)words[2,CURRENT-1]}")
 [[ ${typed[1]:-} == help ]] && shift typed
 
+if (( $own[(Ie)${typed[1]:-} ${typed[2]:-}] + $own[(Ie)${typed[1]:-}] )); then
+    if [[ "$typed[1,2]" == "track push" ]]; then
+        matches=(${(f)"$(jj bookmark list -T 'if(!remote, name ++ "\n")' 2>/dev/null)"})
+        _describe 'bookmark' matches
+    else
+        _files
+    fi
+    return
+fi
+
 case $#typed in
     0) matches=(${(u)own%% *}) ;;
     1) matches=(${${(M)own:#$typed[1] *}#* }) ;;
-    2) [[ "$typed" == "track push" ]] &&
-        matches=(${(f)"$(jj bookmark list -T 'if(!remote, name ++ "\n")' 2>/dev/null)"}) ;;
 esac
 (( $#matches )) && _describe 'jjj command' matches
 
